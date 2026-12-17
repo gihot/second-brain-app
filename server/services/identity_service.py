@@ -1,43 +1,21 @@
-"""IdentityService — reads/writes identity.md inside the user's vault."""
-from pathlib import Path
-from typing import Optional
+"""IdentityService — per-user identity text stored in SQLite via NoteStore."""
+from __future__ import annotations
 
-from config import get_settings
-
-_MAX_CHARS = 800
+from services.note_store import NoteStore
 
 
 class IdentityService:
-    """Per-user, lazily-cached. identity.md lives in the user's vault root."""
-
-    _instances: dict[str, "IdentityService"] = {}
+    """Thin per-user wrapper over NoteStore's `user_identities` table."""
 
     def __init__(self, user_id: str):
-        settings = get_settings()
-        self._path = (
-            Path(settings.data_root) / "users" / user_id / "vault" / "identity.md"
-        )
-        self._cached: Optional[str] = None
+        self._user_id = user_id
 
     @classmethod
     def for_user(cls, user_id: str) -> "IdentityService":
-        inst = cls._instances.get(user_id)
-        if inst is None:
-            inst = cls(user_id)
-            cls._instances[user_id] = inst
-        return inst
+        return cls(user_id)
 
     def get(self) -> str:
-        if self._cached is not None:
-            return self._cached
-        if not self._path.exists():
-            return ""
-        text = self._path.read_text(encoding="utf-8").strip()
-        self._cached = text
-        return text
+        return NoteStore.get_identity(self._user_id)
 
-    def update(self, text: str) -> None:
-        truncated = text.strip()[:_MAX_CHARS]
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(truncated, encoding="utf-8")
-        self._cached = truncated
+    def update(self, text: str) -> str:
+        return NoteStore.set_identity(self._user_id, text)

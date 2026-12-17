@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from services.db import connect_db
+
 
 # Max offene (= nicht eingelöste, nicht abgelaufene) Einladungen pro User.
 # Bremst Spam-Generierung. 10 ist großzügig — wer mehr braucht, hat
@@ -51,12 +53,8 @@ class InviteService:
             )
 
     @classmethod
-    def _conn(cls) -> sqlite3.Connection:
-        if cls._db_path is None:
-            raise RuntimeError("InviteService.init() was not called")
-        conn = sqlite3.connect(cls._db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _conn(cls):
+        return connect_db(cls._db_path, "InviteService")
 
     @classmethod
     def create(

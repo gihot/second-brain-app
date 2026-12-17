@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from services.db import connect_db
+
 
 def _pair_key(note_a_id: str, note_b_id: str) -> str:
     a, b = sorted([note_a_id or "", note_b_id or ""])
@@ -44,12 +46,8 @@ class PausedPairsService:
             )
 
     @classmethod
-    def _conn(cls) -> sqlite3.Connection:
-        if cls._db_path is None:
-            raise RuntimeError("PausedPairsService.init() was not called")
-        conn = sqlite3.connect(cls._db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _conn(cls):
+        return connect_db(cls._db_path, "PausedPairsService")
 
     @classmethod
     def pause(cls, user_id: str, note_a_id: str, note_b_id: str,

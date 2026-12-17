@@ -1,20 +1,36 @@
-"""POST /agent/{name} — Run any agent with automatic vault context injection."""
+"""POST /agent/auto & POST /agent/{name} — Auto-routed chat via Nemotron 8B + BYOM LLM."""
 import asyncio
-from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth import verify_token
-from services.agent_service import AgentService
+from services.decision_service import DecisionService
 from services.index_service import IndexService
-from services.vault_service import VaultService
+from services.llm_service import LLMService
+from services.note_store import NoteStore, normalize_collection
 
 router = APIRouter()
+
+_AGENT_TO_INTENT = {
+    "seeker": "search",
+    "connector": "connections",
+    "librarian": "overview",
+}
 
 
 class AgentRequest(BaseModel):
     message: str
     context: dict | None = None
+
+
+@router.post("/auto")
+async def run_agent_auto(
+    req: AgentRequest,
+    payload: dict = Depends(verify_token),
+):
+    """Zero-friction chat: Nemotron 3.5 Decision 8B picks the right mode automatically."""
+    return await _handle_chat("auto", req, payload["sub"])
 
 
 @router.post("/{name}")
@@ -23,43 +39,60 @@ async def run_agent(
     req: AgentRequest,
     payload: dict = Depends(verify_token),
 ):
-    allowed = {"scribe", "seeker", "sorter", "librarian", "connector"}
+    allowed = {"auto", "seeker", "librarian", "connector"}
     if name not in allowed:
         raise HTTPException(status_code=404, detail=f"Agent '{name}' not found")
+    return await _handle_chat(name, req, payload["sub"])
 
-    user_id = payload["sub"]
-    vault = VaultService.for_user(user_id)
 
-    # Inject vault data per agent type
-    vault_context: dict = {}
-    if name == "seeker":
-        kw = await asyncio.to_thread(vault.search, req.message, 20)
-        vault_context = {
-            "today": date.today().isoformat(),
-            "vault_notes": await asyncio.to_thread(
-                IndexService.for_user(user_id).hybrid_search, req.message, kw, 20
-            ),
-        }
-    elif name == "librarian":
-        vault_context = {
-            "today": date.today().isoformat(),
-            "vault_status": vault.get_status(),
-            "all_notes": await asyncio.to_thread(vault.get_all_notes, 200),
-        }
-    elif name == "connector":
-        vault_context = {
-            "all_notes": await asyncio.to_thread(vault.get_all_notes, 50),
-        }
+async def _handle_chat(name: str, req: AgentRequest, user_id: str) -> dict:
+    routed_confidence: float | None = None
+    if name == "auto":
+        route = await DecisionService.shared().route_chat(req.message, user_id=user_id)
+        if route is not None:
+            intent = route.intent
+            agent_name = route.agent
+            routed_confidence = route.confidence
+        else:
+            intent = "search"
+            agent_name = "seeker"
+    else:
+        agent_name = name
+        intent = _AGENT_TO_INTENT[name]
 
-    # Merge: vault data first, then client context (wing/hall scope) on top
-    merged = {**vault_context, **(req.context or {})}
+    ctx = req.context or {}
+    col_scope = normalize_collection(ctx.get("collection_scope") or ctx.get("wing_scope"))
+    folder_scope = ctx.get("folder_scope")
 
-    agent = AgentService.shared()
-    try:
-        result = await agent.run(
-            name, req.message, merged or None,
-            user_id=user_id, endpoint=f"agent/{name}",
+    status_summary = None
+    if intent == "search":
+        kw = await asyncio.to_thread(NoteStore.search, user_id, req.message, 25)
+        notes = await asyncio.to_thread(
+            IndexService.for_user(user_id).hybrid_search, req.message, kw, 20
         )
-        return result
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail=f"Agent '{name}' not configured")
+    elif intent == "overview":
+        status_summary = await asyncio.to_thread(NoteStore.get_status, user_id)
+        notes = await asyncio.to_thread(NoteStore.list_notes, user_id, limit=25)
+    else:  # connections
+        notes = await asyncio.to_thread(NoteStore.list_notes, user_id, limit=25)
+
+    if col_scope:
+        notes = [n for n in notes if n.get("collection") == col_scope]
+    if folder_scope:
+        notes = [n for n in notes if n.get("folder") == folder_scope]
+
+    reply = await LLMService.shared().chat(
+        intent,
+        req.message,
+        context_notes=notes,
+        status_summary=status_summary,
+        user_id=user_id,
+    )
+    return {
+        "agent": agent_name,
+        "intent": intent,
+        "routed_confidence": routed_confidence,
+        "content": reply
+        or "Keine Text-KI konfiguriert — bitte in den KI-Einstellungen ein BYOM-Modell hinterlegen.",
+        "metadata": {},
+    }

@@ -1,73 +1,61 @@
 """
-Environment-based configuration.
+Environment-based configuration (Hybrid-BYOM + NVIDIA Nemotron 3.5 Decision 8B).
 All secrets come from environment variables — never hardcoded.
 """
 import os
 from functools import lru_cache
-from pathlib import Path
 
 
 class Settings:
     # JWT
     jwt_secret: str = os.environ.get("JWT_SECRET", "change-me-in-production")
     jwt_algorithm: str = "HS256"
+    jwt_ttl_days: int = int(os.environ.get("JWT_TTL_DAYS", "30"))
 
-    # GitHub vault
-    github_token: str = os.environ.get("GITHUB_TOKEN", "")
-    github_repo: str = os.environ.get("GITHUB_REPO", "")  # e.g. "username/second-brain"
-    vault_path: str = os.environ.get("VAULT_PATH", "/tmp/vault")
+    # Persistent data root — auth.db lives here on Railway persistent volume.
+    data_root: str = os.environ.get("DATA_ROOT", "/tmp/second-brain-data")
 
-    # Claude API
-    anthropic_api_key: str = os.environ.get("ANTHROPIC_API_KEY", "")
-    claude_model: str = os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-6")
+    # ── Decision Model Slot (NVIDIA Nemotron 3.5 Decision 8B) ────────────────
+    decision_api_url: str = os.environ.get(
+        "DECISION_API_URL", "https://integrate.api.nvidia.com/v1/systemone"
+    )
+    decision_api_key: str = os.environ.get(
+        "DECISION_API_KEY", os.environ.get("NVIDIA_API_KEY", "")
+    )
+    decision_model: str = os.environ.get(
+        "DECISION_MODEL", "nvidia/nemotron-3.5-decision-8b"
+    )
 
-    # Rate limiting
-    rate_limit_per_minute: int = int(os.environ.get("RATE_LIMIT", "60"))
+    # ── Text Generation LLM Slot (OpenAI-compatible BYOM) ────────────────────
+    # Works with OpenRouter, NVIDIA NIM, Ollama, LM Studio, Groq, OpenAI, Bonsai.
+    llm_base_url: str = os.environ.get(
+        "LLM_BASE_URL", "https://openrouter.ai/api/v1"
+    )
+    llm_api_key: str = os.environ.get(
+        "LLM_API_KEY",
+        os.environ.get("OPENROUTER_API_KEY", os.environ.get("OPENAI_API_KEY", "")),
+    )
+    llm_model: str = os.environ.get("LLM_MODEL", "qwen/qwen3-8b")
 
-    # Semantic search (embedding index)
+    # ── Semantic Search Embeddings Slot (OpenAI-compatible BYOM) ─────────────
     openai_api_key: str = os.environ.get("OPENAI_API_KEY", "")
+    embedding_base_url: str = os.environ.get("EMBEDDING_BASE_URL", "")
     embedding_model: str = os.environ.get("EMBEDDING_MODEL", "text-embedding-3-small")
-    # Index file: sibling of the vault dir, kept out of the Git vault.
-    index_path: str = os.environ.get(
-        "INDEX_PATH",
-        str(Path(os.environ.get("VAULT_PATH", "/tmp/vault")).parent / "embedding_index.json"),
-    )
 
-    # Persistent data root — auth.db, per-user vaults, per-user indexes
-    # all live under this directory on the persistent volume.
-    data_root: str = os.environ.get(
-        "DATA_ROOT",
-        str(Path(os.environ.get("VAULT_PATH", "/tmp/vault")).parent),
-    )
+    @property
+    def embedding_api_key(self) -> str:
+        return os.environ.get("EMBEDDING_API_KEY", "") or self.openai_api_key
 
-    # Bootstrap: when the users table is empty AND both vars are set,
-    # the lifespan handler creates this user on first boot and migrates
-    # the legacy /data/vault to /data/users/<uid>/vault.
+    # Bootstrap user (created once when users table is empty)
     bootstrap_email: str = os.environ.get("BOOTSTRAP_EMAIL", "")
     bootstrap_password: str = os.environ.get("BOOTSTRAP_PASSWORD", "")
 
-    # Whether POST /auth/signup is open. Default: closed (single-user phase).
-    signup_enabled: bool = os.environ.get("SIGNUP_ENABLED", "false").lower() in ("1", "true", "yes")
-
-    # JWT lifetime — 30 days, rolling (refresh = re-login for now).
-    jwt_ttl_days: int = int(os.environ.get("JWT_TTL_DAYS", "30"))
-
-    # Web Push (Notifications-Phase). VAPID-Keypair via
-    # scripts/generate_vapid.py erzeugen und als ENV setzen.
-    # Privat = PEM (mehrzeilig, in der ENV mit \n oder als echte
-    # Zeilenumbrüche). Public = base64url uncompressed point fürs
-    # Client-applicationServerKey. Fehlen sie → Push ist no-op.
-    vapid_private_key: str = os.environ.get("VAPID_PRIVATE_KEY", "")
-    vapid_public_key: str = os.environ.get("VAPID_PUBLIC_KEY", "")
-    vapid_subject: str = os.environ.get("VAPID_SUBJECT", "mailto:admin@example.com")
-
-    # Reminder dispatch endpoint and SMTP submission via STARTTLS.
-    cron_secret: str = os.environ.get("CRON_SECRET", "")
-    smtp_host: str = os.environ.get("SMTP_HOST", "")
-    smtp_port: int = int(os.environ.get("SMTP_PORT", "587"))
-    smtp_user: str = os.environ.get("SMTP_USER", "")
-    smtp_password: str = os.environ.get("SMTP_PASSWORD", "")
-    smtp_from: str = os.environ.get("SMTP_FROM", "")
+    # Whether POST /auth/signup is open without an invite code
+    signup_enabled: bool = os.environ.get("SIGNUP_ENABLED", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
 
 
 @lru_cache

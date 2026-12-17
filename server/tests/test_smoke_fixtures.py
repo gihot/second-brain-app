@@ -1,15 +1,8 @@
-"""J1-Smoke-Tests für die conftest.py-Fixtures.
-
-Die richtigen Tests folgen in J2/J3. Hier nur: bestätigen dass die
-Fixtures funktionieren, ohne dass jemals echter API-Traffic passiert."""
+"""Smoke tests for shared conftest.py fixtures."""
 import asyncio
-import json
-
-import pytest
 
 
 def test_temp_vault_initializes_all_services(temp_vault):
-    """alle 5 Services sind nach der Fixture nutzbar, frische DB."""
     from services.user_service import UserService
 
     assert UserService.count() == 0
@@ -18,36 +11,21 @@ def test_temp_vault_initializes_all_services(temp_vault):
 
 
 def test_temp_vault_isolates_between_tests(temp_vault):
-    """Zweiter Test sieht keine Daten vom ersten — beweist Isolation."""
     from services.user_service import UserService
 
-    # Wenn temp_vault zwischen Tests sauber resettet, ist count hier 0.
     assert UserService.count() == 0
 
 
-def test_mock_anthropic_returns_deterministic_stub(mock_anthropic):
-    """Stub ist API-shape-kompatibel und liefert vorhersehbare Felder."""
-    import anthropic
+def test_mock_decision_returns_calibrated_answers(temp_vault, mock_decision):
+    from services.decision_service import DecisionService
 
-    client = anthropic.AsyncAnthropic(api_key="x")
-    response = asyncio.run(
-        client.messages.create(
-            model="claude-sonnet-4-6",
-            max_tokens=10,
-            system="x",
-            messages=[],
-        )
-    )
-    assert response.model == "claude-sonnet-4-6"
-    assert response.usage.input_tokens == 120
-    assert response.usage.output_tokens == 80
-    parsed = json.loads(response.content[0].text)
-    assert parsed["title"] == "Mock Title"
-    assert parsed["hall"] == "discovery"
+    dec = asyncio.run(DecisionService.shared().classify_capture("Hallo Welt"))
+    assert dec is not None
+    assert dec.note_type == "note"
+    assert dec.folder == "inbox"
 
 
 def test_mock_openai_returns_deterministic_vectors(mock_openai):
-    """Stub liefert n_input Vektoren der Länge 5, plus usage."""
     import openai
 
     client = openai.OpenAI(api_key="x")
@@ -58,40 +36,27 @@ def test_mock_openai_returns_deterministic_vectors(mock_openai):
     assert len(response.data) == 3
     assert response.data[0].embedding == [1.0, 0.0, 0.0, 0.0, 0.0]
     assert response.data[1].embedding == [2.0, 0.0, 0.0, 0.0, 0.0]
-    assert response.usage.total_tokens == 30
 
 
-def test_agent_service_uses_mock_anthropic(temp_vault, mock_anthropic):
-    """End-to-end durch AgentService mit Mock — beweist dass der Stub
-    den Production-Code-Pfad korrekt durchläuft.
-
-    asyncio.run statt @pytest.mark.asyncio um pytest-asyncio-Dependency
-    zu vermeiden — diese Test-Suite soll mit Stock-pytest laufen.
-    """
+def test_agent_service_uses_mock_byom_llm(temp_vault, mock_llm):
     from services.agent_service import AgentService
 
     agent = AgentService()
-    # scribe.md liegt im server/agents/ — der Stub returnt JSON
-    # unabhängig vom Agent-Namen, also reicht jeder valide Name.
-    result = asyncio.run(
-        agent.run("scribe", "test thought", user_id="smoke-uid")
-    )
-    assert result["metadata"]["title"] == "Mock Title"
+    result = asyncio.run(agent.run("seeker", "test question", user_id="smoke-uid"))
+    assert "BYOM" in result["content"]
 
 
 def test_index_service_uses_mock_openai(temp_vault, mock_openai):
-    """IndexService.index_note geht durch den Mock — der Index hat
-    danach eine Notiz mit erwartetem Vektor."""
+    import numpy as np
     from services.index_service import IndexService
+    from services.note_store import NoteStore
 
+    note = NoteStore.create_note(
+        "smoke-uid", note_id="n1", title="Test", content="body", tags=[]
+    )
     svc = IndexService.for_user("smoke-uid")
-    assert svc.enabled  # because temp_vault sets openai_api_key
-    svc.index_note({
-        "id": "n1",
-        "file_path": "00-Inbox/n1.md",
-        "title": "Test",
-        "content": "body",
-        "tags": [],
-    })
-    entry = svc._index["notes"]["n1"]
-    assert entry["vector"] == [1.0, 0.0, 0.0, 0.0, 0.0]
+    assert svc.enabled
+    svc.index_note(note)
+    blob = NoteStore.get_embedding_vector("smoke-uid", "n1", svc._model)
+    assert blob is not None
+    assert np.frombuffer(blob, dtype=np.float32).tolist() == [1.0, 0.0, 0.0, 0.0, 0.0]

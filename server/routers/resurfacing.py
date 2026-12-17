@@ -1,18 +1,12 @@
-"""
-GET /resurfacing/today — bis zu N Notizen für „Taucht wieder auf".
-POST /resurfacing/{note_id}/engaged — Open-Signal, löst 30-Tage-Pause aus.
-
-Wave 3 R1+R2: ersetzt den lokalen Pseudo-Zufall (dashboard_signals.dart
-`resurfacedNote`) durch persistentes Gedächtnis mit Score-basierter
-Auswahl. Siehe services/resurfacing_service.py für die Score-Formel.
-"""
+"""GET /resurfacing/today — Heuristic candidates re-scored by Nemotron 3.5 Decision 8B."""
 import asyncio
 
 from fastapi import APIRouter, Depends, Query
 
 from auth import verify_token
+from services.decision_service import DecisionService
+from services.note_store import NoteStore
 from services.resurfacing_service import ResurfacingService
-from services.vault_service import VaultService
 
 router = APIRouter()
 
@@ -22,25 +16,28 @@ async def today(
     limit: int = Query(3, ge=1, le=10),
     payload: dict = Depends(verify_token),
 ):
-    """Wählt bis zu `limit` Notizen aus, markiert sie als gezeigt und
-    liefert sie zurück. Resurfacing-Spec: 1–3 hochwertige Kandidaten,
-    Dashboard bleibt ruhig — Default 3, hartes Cap bei 10.
-
-    Antwortet immer mit einer (möglicherweise leeren) Liste — der Client
-    fällt nie über ein None.
-    """
     user_id = payload["sub"]
-    vault = VaultService.for_user(user_id)
+    all_notes = await asyncio.to_thread(NoteStore.list_notes, user_id, limit=1000)
 
-    candidates = await asyncio.to_thread(vault.get_all_notes, 1000)
-    picked = await asyncio.to_thread(
-        ResurfacingService.select_today, user_id, candidates, limit
+    # Pull wider heuristic pool (3x limit) so Nemotron can re-rank by
+    # contextual relevance against the user's most recent thoughts.
+    heuristic_pool = await asyncio.to_thread(
+        ResurfacingService.select_today, user_id, all_notes, max(limit * 3, 6)
     )
 
-    # mark_shown ist Teil des Read-Pfads — der Client zeigt das, was wir
-    # zurückgeben. Wenn der User den Tab nie öffnet, läuft auch das
-    # Tracking nicht hoch (was korrekt ist: was er nicht sieht, zählt
-    # nicht als „gezeigt").
+    picked = heuristic_pool[:limit]
+    if len(heuristic_pool) > 1:
+        pool_ids = {n.get("id") for n in heuristic_pool}
+        recent_focus = [n for n in all_notes if n.get("id") not in pool_ids][:4]
+        reranked = await DecisionService.shared().rerank_resurfacing(
+            recent_focus,
+            heuristic_pool,
+            limit=limit,
+            user_id=user_id,
+        )
+        if reranked is not None:
+            picked = reranked
+
     if picked:
         await asyncio.to_thread(
             ResurfacingService.mark_shown,
@@ -56,8 +53,6 @@ async def engaged(
     note_id: str,
     payload: dict = Depends(verify_token),
 ):
-    """User hat die Resurface-Karte geöffnet. Signal: „hat seinen Zweck
-    erfüllt" → 30 Tage Pause für diese Notiz."""
     await asyncio.to_thread(
         ResurfacingService.mark_engaged, payload["sub"], note_id
     )

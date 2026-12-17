@@ -1,23 +1,29 @@
-"""Vault routes: status, full read, sync, and per-note write/delete."""
+"""Notes/Vault routes backed by multi-user SQLite NoteStore."""
 import asyncio
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from auth import verify_token
 from services.identity_service import IdentityService
 from services.index_service import IndexService
-from services.vault_service import VaultService
+from services.note_store import NoteStore
 
 router = APIRouter()
 
 
 class NoteUpdateRequest(BaseModel):
-    file_path: str
+    file_path: str | None = None
+    note_id: str | None = None
     title: str | None = None
     content: str | None = None
     tags: list[str] | None = None
     status: str | None = None
+    # v2 fields
+    folder: str | None = None
+    note_type: str | None = None
+    collection: str | None = None
+    # v1 compatibility fields
     para: str | None = None
     hall: str | None = None
     wing: str | None = None
@@ -26,56 +32,65 @@ class NoteUpdateRequest(BaseModel):
 
 
 class NoteDeleteRequest(BaseModel):
-    file_path: str
+    file_path: str | None = None
+    note_id: str | None = None
 
 
 @router.get("/status")
 async def vault_status(payload: dict = Depends(verify_token)):
-    vault = VaultService.for_user(payload["sub"])
-    return vault.get_status()
+    return await asyncio.to_thread(NoteStore.get_status, payload["sub"])
 
 
 @router.get("/notes")
 async def get_all_notes(
-    limit: int = 200,
+    limit: int = Query(500, ge=1, le=5000),
+    folder: str | None = Query(None),
+    collection: str | None = Query(None),
+    note_type: str | None = Query(None),
     payload: dict = Depends(verify_token),
 ):
-    """Return all notes from the vault for client-side sync."""
-    vault = VaultService.for_user(payload["sub"])
-    notes = vault.get_all_notes(limit=limit)
+    """Return notes for the authenticated user."""
+    notes = await asyncio.to_thread(
+        NoteStore.list_notes,
+        payload["sub"],
+        limit=limit,
+        folder=folder,
+        collection=collection,
+        note_type=note_type,
+    )
     return {"notes": notes}
 
 
 @router.put("/notes")
 async def update_note(
     req: NoteUpdateRequest,
-    background: BackgroundTasks,
     payload: dict = Depends(verify_token),
 ):
-    """Update an existing note's frontmatter and/or content.
-
-    J4 (Plan v2): File-Write + Index synchron, git commit+push als
-    BackgroundTask — der Request wartet nicht mehr auf GitHub.
-    """
-    vault = VaultService.for_user(payload["sub"])
+    """Update an existing note in NoteStore and refresh its semantic vector."""
+    ref = req.note_id or req.file_path
+    if not ref:
+        raise HTTPException(status_code=400, detail="note_id or file_path is required")
+    user_id = payload["sub"]
     try:
-        new_path = await asyncio.to_thread(
-            vault.update_note,
-            req.file_path,
+        updated = await asyncio.to_thread(
+            NoteStore.update_note,
+            user_id,
+            ref,
             title=req.title,
             content=req.content,
             tags=req.tags,
             status=req.status,
+            folder=req.folder,
             para=req.para,
-            hall=req.hall,
-            wing=req.wing,
+            note_type=req.note_type,
             thought_type=req.thought_type,
+            hall=req.hall,
+            collection=req.collection,
+            wing=req.wing,
             remind_at=req.remind_at,
         )
-        background.add_task(
-            vault.git_commit_and_push, f"update: {new_path}"
-        )
-        return {"file_path": new_path}
+        await asyncio.to_thread(IndexService.for_user(user_id).index_note, updated)
+        return {"file_path": updated["file_path"], "note": updated}
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
@@ -85,26 +100,24 @@ async def update_note(
 @router.delete("/notes")
 async def delete_note(
     req: NoteDeleteRequest,
-    background: BackgroundTasks,
     payload: dict = Depends(verify_token),
 ):
-    """Permanently delete a note from the vault. J4: git push async."""
-    vault = VaultService.for_user(payload["sub"])
+    """Permanently delete a note and its embedding for the authenticated user."""
+    ref = req.note_id or req.file_path
+    if not ref:
+        raise HTTPException(status_code=400, detail="note_id or file_path is required")
     try:
-        await asyncio.to_thread(vault.delete_note, req.file_path)
-        background.add_task(
-            vault.git_commit_and_push, f"delete: {req.file_path}"
-        )
-        return {"deleted": req.file_path}
+        deleted_id = await asyncio.to_thread(NoteStore.delete_note, payload["sub"], ref)
+        return {"deleted": ref, "note_id": deleted_id}
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/wings")
 async def get_wings(payload: dict = Depends(verify_token)):
-    """Return all distinct wings with counts."""
-    vault = VaultService.for_user(payload["sub"])
-    return {"wings": vault.get_wings()}
+    """Return all distinct collections (wings) with note counts."""
+    wings = await asyncio.to_thread(NoteStore.get_collections, payload["sub"])
+    return {"wings": wings, "collections": wings}
 
 
 class WingRenameRequest(BaseModel):
@@ -115,52 +128,31 @@ class WingRenameRequest(BaseModel):
 @router.put("/wings/rename")
 async def rename_wing(
     req: WingRenameRequest,
-    background: BackgroundTasks,
     payload: dict = Depends(verify_token),
 ):
-    """Rename a wing across all notes. J4: git push async."""
-    vault = VaultService.for_user(payload["sub"])
-    count = await asyncio.to_thread(
-        vault.rename_wing, req.old_wing, req.new_wing
+    """Rename a collection (wing) across all of the user's notes."""
+    count, normalized = await asyncio.to_thread(
+        NoteStore.rename_collection, payload["sub"], req.old_wing, req.new_wing
     )
-    if count:
-        background.add_task(
-            vault.git_commit_and_push,
-            f"rename-wing: {req.old_wing} → {req.new_wing}",
-        )
-    return {"updated": count, "new_wing": req.new_wing}
+    return {"updated": count, "new_wing": normalized, "new_collection": normalized}
 
 
 @router.get("/related/{note_id}")
 async def related_notes(
     note_id: str,
-    limit: int = 5,
+    limit: int = Query(5, ge=1, le=20),
     payload: dict = Depends(verify_token),
 ):
-    """Embedding-based nearest-neighbor lookup for a single note.
-
-    Returns up to `limit` other notes ranked by cosine similarity. Empty
-    list when the embedding index is disabled (no OPENAI_API_KEY) or the
-    note isn't indexed yet — never raises.
-    """
     related = await asyncio.to_thread(
         IndexService.for_user(payload["sub"]).related_notes, note_id, limit
     )
     return {"related": related}
 
 
-@router.post("/sync")
-async def sync_vault(payload: dict = Depends(verify_token)):
-    """Pull latest changes from GitHub."""
-    vault = VaultService.for_user(payload["sub"])
-    await vault.ensure_vault()
-    return {"message": "Vault synced"}
-
-
 @router.get("/identity")
 async def get_identity(payload: dict = Depends(verify_token)):
-    """Return the current identity.md content."""
-    return {"content": IdentityService.for_user(payload["sub"]).get()}
+    content = await asyncio.to_thread(IdentityService.for_user(payload["sub"]).get)
+    return {"content": content}
 
 
 class IdentityUpdateRequest(BaseModel):
@@ -172,6 +164,7 @@ async def update_identity(
     req: IdentityUpdateRequest,
     payload: dict = Depends(verify_token),
 ):
-    """Update identity.md (max 800 chars)."""
-    IdentityService.for_user(payload["sub"]).update(req.content)
-    return {"content": req.content.strip()[:800]}
+    saved = await asyncio.to_thread(
+        IdentityService.for_user(payload["sub"]).update, req.content
+    )
+    return {"content": saved}

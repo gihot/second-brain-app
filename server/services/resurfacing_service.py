@@ -34,6 +34,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from services.db import connect_db
+
 
 # Pause-Dauer nach „geöffnet"-Signal. Plan-Doc nannte 30d, deckt sich mit
 # der Resurfacing-Spec („nicht morgen wieder die gleiche Notiz") — lange
@@ -69,12 +71,8 @@ class ResurfacingService:
             )
 
     @classmethod
-    def _conn(cls) -> sqlite3.Connection:
-        if cls._db_path is None:
-            raise RuntimeError("ResurfacingService.init() was not called")
-        conn = sqlite3.connect(cls._db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _conn(cls):
+        return connect_db(cls._db_path, "ResurfacingService")
 
     # ── Selektion ─────────────────────────────────────────────────────────────
 
@@ -102,6 +100,8 @@ class ResurfacingService:
         for note in candidates:
             note_id = note.get("id")
             if not note_id:
+                continue
+            if note.get("status") == "archived" or note.get("para") == "04-Archive":
                 continue
             # Frontmatter speichert „created", einige ältere/externe Pfade
             # liefern „created_at" — beide tolerieren.
@@ -219,13 +219,10 @@ def _parse_iso(s: Optional[str]) -> Optional[datetime]:
 
 
 def _is_paused(state: sqlite3.Row, now: datetime) -> bool:
-    pause = state["pause_until"]
-    if not pause:
+    pause_dt = _parse_iso(state["pause_until"])
+    if pause_dt is None:
         return False
-    try:
-        return datetime.fromisoformat(pause) > now
-    except Exception:
-        return False
+    return pause_dt > now
 
 
 def _compute_score(age_days: float, state: Optional[sqlite3.Row],

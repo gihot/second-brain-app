@@ -13,9 +13,10 @@ from pydantic import BaseModel, EmailStr
 from auth import create_token, verify_token
 from config import get_settings
 from rate_limit import limiter
+from services.index_service import IndexService
 from services.invite_service import InviteService
+from services.note_store import NoteStore
 from services.user_service import UserService
-from services.vault_service import VaultService
 
 
 def _purge_due() -> None:
@@ -33,22 +34,11 @@ def _purge_due() -> None:
 router = APIRouter()
 
 
-async def _first_touch_setup(user_id: str) -> None:
-    """Clone-or-pull the vault. Fast (~hundreds of ms on a small repo).
-    Safe to await inline. Embedding reconcile is *not* here — see
-    [VaultService.reconcile_if_needed] which runs as a BackgroundTask."""
-    try:
-        await VaultService.for_user(user_id).ensure_vault()
-    except Exception as e:
-        print(f"ensure_vault on login failed for {user_id}: {e}")
-
-
 def _background_reconcile(user_id: str) -> None:
-    """Synchronous wrapper for the embedding reconcile. Called as a
-    FastAPI BackgroundTask so the auth response isn't blocked by the
-    OpenAI calls."""
+    """Synchronous background embedding reconcile for notes missing vectors."""
     try:
-        VaultService.for_user(user_id).reconcile_if_needed()
+        notes = NoteStore.list_notes(user_id, limit=10000)
+        IndexService.for_user(user_id).reconcile(notes)
     except Exception as e:
         print(f"background reconcile failed for {user_id}: {e}")
 
@@ -87,15 +77,16 @@ async def login(request: Request, background: BackgroundTasks, creds: _Creds):
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
         )
     token = create_token(user["id"], user["email"])
-
-    # Light setup awaited inline (sub-second git pull) so the user's first
-    # request after login finds an up-to-date vault. Heavy work (embedding
-    # reconcile) goes to a BackgroundTask — would otherwise block the
-    # response for tens of seconds on a fresh-deployed vault.
-    await _first_touch_setup(user["id"])
     background.add_task(_background_reconcile, user["id"])
 
-    return {"token": token, "user": {"id": user["id"], "email": user["email"]}}
+    return {
+        "token": token,
+        "user": {
+            "id": user["id"],
+            "email": user["email"],
+            "pending_deletion_at": user.get("pending_deletion_at"),
+        },
+    }
 
 
 @router.post("/signup", response_model=_AuthResponse)
@@ -141,13 +132,8 @@ async def signup(request: Request, background: BackgroundTasks, creds: _SignupCr
             )
 
     token = create_token(user_id, str(creds.email))
-    await _first_touch_setup(user_id)
     background.add_task(_background_reconcile, user_id)
     return {"token": token, "user": {"id": user_id, "email": str(creds.email)}}
-
-
-class _InviteListResponse(BaseModel):
-    codes: list[dict]
 
 
 @router.post("/invite")

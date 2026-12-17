@@ -16,6 +16,8 @@ from typing import Optional
 
 import bcrypt
 
+from services.db import connect_db
+
 
 # Pre-computed bcrypt hash used as a timing-side-channel guard when an
 # email is unknown. Generated once at import (gensalt randomizes per
@@ -60,12 +62,8 @@ class UserService:
                 pass
 
     @classmethod
-    def _conn(cls) -> sqlite3.Connection:
-        if cls._db_path is None:
-            raise RuntimeError("UserService.init() was not called")
-        conn = sqlite3.connect(cls._db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _conn(cls):
+        return connect_db(cls._db_path, "UserService")
 
     # ── Queries ───────────────────────────────────────────────────────────────
 

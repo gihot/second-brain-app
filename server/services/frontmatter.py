@@ -5,8 +5,11 @@ Lives in its own module so it can be imported by both without creating a
 cycle (vault_service imports index_service, so index_service can't import
 back). Imports nothing from the rest of the codebase.
 """
+import re
 from pathlib import Path
 from typing import Optional
+
+_CLOSING_DELIMITER = re.compile(r"\r?\n---(?:\r?\n|$)")
 
 
 def parse_frontmatter(path: Path, vault_root: Path) -> Optional[dict]:
@@ -20,11 +23,13 @@ def parse_frontmatter(path: Path, vault_root: Path) -> Optional[dict]:
         text = path.read_text(encoding="utf-8")
         if not text.startswith("---"):
             return None
-        end = text.index("---", 3)
-        fm = text[3:end].strip()
+        match = _CLOSING_DELIMITER.search(text, 3)
+        if match is None:
+            return None
+        fm = text[3:match.start()].strip()
         result = {
-            "file_path": str(path.relative_to(vault_root)),
-            "content": text[end + 3:].strip(),
+            "file_path": path.relative_to(vault_root).as_posix(),
+            "content": text[match.end():].strip(),
         }
         for line in fm.splitlines():
             if ":" in line:
@@ -50,8 +55,11 @@ def serialize_frontmatter(meta: dict, body: str) -> str:
     ordered) — wichtig damit Updates die Frontmatter-Struktur nicht
     umsortieren. `file_path`/`content` werden übersprungen.
     """
+    def _clean(val: object) -> str:
+        return str(val).replace("\r", " ").replace("\n", " ").strip()
+
     lines = [
-        f"{k}: {v}"
+        f"{k}: {_clean(v)}"
         for k, v in meta.items()
         if k not in _NON_FRONTMATTER_KEYS
     ]
