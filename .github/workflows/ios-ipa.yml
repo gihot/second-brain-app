@@ -1,0 +1,58 @@
+name: Build iOS IPA (AltStore / SideStore)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Backend API Base URL (optional — falls back to repo variable API_BASE_URL)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Build unsigned iOS Release app
+        env:
+          INPUT_API: ${{ github.event.inputs.api_base_url }}
+          VAR_API: ${{ vars.API_BASE_URL }}
+        run: |
+          API_URL="${INPUT_API:-$VAR_API}"
+          if [ -n "$API_URL" ]; then
+            flutter build ios --release --no-codesign --dart-define="API_BASE_URL=$API_URL"
+          else
+            flutter build ios --release --no-codesign
+          fi
+
+      - name: Package unsigned SecondBrain.ipa
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          cd build/ipa
+          zip -r -y SecondBrain.ipa Payload
+
+      - name: Upload SecondBrain.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SecondBrain-iOS-IPA
+          path: build/ipa/SecondBrain.ipa
+          retention-days: 30
