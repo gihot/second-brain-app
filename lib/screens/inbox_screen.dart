@@ -28,12 +28,15 @@ class _InboxScreenState extends State<InboxScreen> {
     final snapshot = List<Note>.from(vault.inboxNotes);
     final count = snapshot.length;
 
-    // Fire server-side Sorter (background task — returns immediately)
-    await ApiService.instance.triageAll();
+    // Fire server-side Sorter (background task — moves notes out of 00-Inbox).
+    // Do NOT race with client-side PUT /vault/notes on the old 00-Inbox paths.
+    final started = await ApiService.instance.triageAll();
 
-    // Optimistically mark all as processed locally
-    for (final note in snapshot) {
-      await vault.processNote(note.id);
+    if (started) {
+      await Future.delayed(const Duration(milliseconds: 1500));
+      if (mounted) {
+        await vault.refresh();
+      }
     }
 
     if (mounted) {
@@ -41,7 +44,9 @@ class _InboxScreenState extends State<InboxScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '$count Gedanke${count == 1 ? '' : 'n'} sortiert',
+            started
+                ? '$count Gedanke${count == 1 ? '' : 'n'} zur Sortierung gesendet'
+                : 'Sortieren fehlgeschlagen — Server nicht erreichbar.',
             style: BrainTypography.bodyMd.copyWith(
               color: BrainColors.onSurface,
             ),
@@ -59,9 +64,11 @@ class _InboxScreenState extends State<InboxScreen> {
     final vault = context.watch<VaultProvider>();
     final inbox = vault.inboxNotes;
 
-    return Padding(
-      padding: const EdgeInsets.only(top: BrainSpacing.xxl),
-      child: Column(
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.only(top: BrainSpacing.md),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Header
@@ -70,7 +77,7 @@ class _InboxScreenState extends State<InboxScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Inbox', style: BrainTypography.displayMd),
+                Text('Eingang', style: BrainTypography.displayMd),
                 Text(
                   '${inbox.length} Gedanke${inbox.length == 1 ? '' : 'n'}',
                   style: BrainTypography.bodySm,
@@ -115,6 +122,7 @@ class _InboxScreenState extends State<InboxScreen> {
 
           SizedBox(height: BrainSpacing.bottomNavHeight),
         ],
+      ),
       ),
     );
   }

@@ -18,22 +18,23 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Persönliches zweites Gehirn — reibungslos erfassen, semantisch wiederfinden.">
   <!-- Don't let iOS PWA cache the HTML entry point indefinitely -->
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 
   <!-- iOS meta tags & icons -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="second_brain">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Second Brain">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>second_brain</title>
+  <title>Second Brain</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
@@ -143,9 +144,9 @@
           newWorker.addEventListener('statechange', function () {
             if (newWorker.state === 'installed' &&
                 navigator.serviceWorker.controller) {
-              // A new SW is waiting — skip the wait + reload to pick it up.
-              newWorker.postMessage({ type: 'SKIP_WAITING' });
-              window.location.reload();
+              // A new SW is waiting — tell Flutter's SW to activate; the
+              // controllerchange listener below performs a single reload.
+              newWorker.postMessage('skipWaiting');
             }
           });
         });

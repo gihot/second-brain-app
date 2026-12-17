@@ -7,6 +7,7 @@ import '../models/note_model.dart';
 import '../models/vault_status_model.dart';
 import '../services/cache_service.dart';
 import '../services/api_service.dart';
+import '../services/notification_service.dart';
 import '../utils/note_diff.dart' as note_diff;
 
 /// Central state for the vault: all notes, inbox count, sync status.
@@ -236,6 +237,7 @@ class VaultProvider extends ChangeNotifier {
     );
     notifyListeners();
     _scheduleReminderRefresh();
+    NotificationService.instance.syncReminders(_notes);
   }
 
   Future<void> _checkServerAndSync() async {
@@ -299,9 +301,12 @@ class VaultProvider extends ChangeNotifier {
           content: entry['content'] as String?,
           tags: (entry['tags'] as List?)?.cast<String>(),
           status: entry['status'] as String?,
+          folder: entry['folder'] as String?,
           para: entry['para'] as String?,
           hall: entry['hall'] as String?,
+          collection: entry['collection'] as String?,
           wing: entry['wing'] as String?,
+          noteType: entry['note_type'] as String?,
           thoughtType: entry['thought_type'] as String?,
           remindAt: entry['remind_at'] as String?,
         );
@@ -356,7 +361,8 @@ class VaultProvider extends ChangeNotifier {
       for (final w in _cache.getPendingWrites())
         if (w['file_path'] is String) w['file_path'] as String
     };
-    final byId = {for (final n in _cache.getAllNotes()) n.id: n};
+    final allLocal = _cache.getAllNotes();
+    final byId = {for (final n in allLocal) n.id: n};
 
     final toSave = <Note>[];
     for (final remote in incoming) {
@@ -371,10 +377,17 @@ class VaultProvider extends ChangeNotifier {
 
       // Local has unsynced edits. Only flag a conflict if the notes
       // actually differ — otherwise the server version is just our own
-      // unsynced edit echoed back and we can keep local. J2: the
-      // comparison now covers status/para/hall/wing/thoughtType/remindAt,
-      // not just title/content/tags (see utils/note_diff.dart).
+      // unsynced edit echoed back and we can keep local.
       if (note_diff.notesEffectivelyEqual(local, remote)) continue;
+
+      // Prevent infinite conflict-fork duplication on repeated 5-min auto-pulls:
+      // if an identical conflict copy for this remote version already exists, skip.
+      final conflictPrefix = '${remote.title} (Konflikt ';
+      final alreadyForked = allLocal.any((n) =>
+          n.filePath == null &&
+          n.title.startsWith(conflictPrefix) &&
+          n.content == remote.content);
+      if (alreadyForked) continue;
 
       // Fork: keep local untouched, write a separate Konflikt-Copy.
       final conflictCopy = remote.copyWith(
@@ -451,6 +464,15 @@ class VaultProvider extends ChangeNotifier {
     return note;
   }
 
+  /// Persists an already-synced note (e.g. fresh `POST /capture` result)
+  /// to local Hive cache without triggering a redundant server PUT.
+  Future<void> saveNoteLocally(Note updated) async {
+    final workspace = _cache.workspaceId;
+    await _cache.saveNote(updated);
+    if (!_isCurrent(workspace)) return;
+    _loadFromCache();
+  }
+
   /// Update a note locally and sync to the server. Local save is the
   /// truth-of-record; server call is fire-and-forget. On failure the write
   /// is queued for retry on the next successful `_checkServerAndSync`.
@@ -468,6 +490,8 @@ class VaultProvider extends ChangeNotifier {
     final workspace = _cache.workspaceId;
     final payload = noteToServerMap(note);
     payload['remind_at'] = note.remindAt ?? '';
+    payload['wing'] = note.wing ?? '';
+    payload['collection'] = note.wing ?? '';
 
     if (!_isServerReachable) {
       await _cache.queueWrite(payload);
@@ -479,9 +503,12 @@ class VaultProvider extends ChangeNotifier {
       content: payload['content'] as String,
       tags: note.tags,
       status: payload['status'] as String,
+      folder: payload['folder'] as String,
       para: payload['para'] as String,
       hall: payload['hall'] as String,
-      wing: note.wing,
+      collection: payload['collection'] as String,
+      wing: payload['wing'] as String,
+      noteType: payload['note_type'] as String,
       thoughtType: payload['thought_type'] as String,
       remindAt: payload['remind_at'] as String,
     );
@@ -491,17 +518,21 @@ class VaultProvider extends ChangeNotifier {
     } else if (result != note.filePath) {
       // Server moved the file (para change). Update local filePath.
       await _cache.saveNote(note.copyWith(filePath: result));
+      if (!_isCurrent(workspace)) return;
       _loadFromCache();
     }
   }
 
   Future<void> deleteNote(String id) async {
+    final workspace = _cache.workspaceId;
     final note = _cache.getNoteById(id);
     await _cache.deleteNote(id);
+    if (!_isCurrent(workspace)) return;
     _loadFromCache();
     if (note?.filePath != null) {
       if (_isServerReachable) {
         final ok = await _api.deleteVaultNote(note!.filePath!);
+        if (!_isCurrent(workspace)) return;
         if (!ok) {
           await _cache.queueWrite(
               {'op': 'delete', 'file_path': note.filePath});
@@ -514,6 +545,7 @@ class VaultProvider extends ChangeNotifier {
   }
 
   Future<void> archiveNote(String id) async {
+    final workspace = _cache.workspaceId;
     final note = _cache.getNoteById(id);
     if (note == null) return;
     final archived = note.copyWith(
@@ -522,11 +554,13 @@ class VaultProvider extends ChangeNotifier {
       modified: DateTime.now(),
     );
     await _cache.saveNote(archived);
+    if (!_isCurrent(workspace)) return;
     _loadFromCache();
     await _syncNoteToServer(archived);
   }
 
   Future<void> processNote(String id) async {
+    final workspace = _cache.workspaceId;
     final note = _cache.getNoteById(id);
     if (note == null) return;
     final processed = note.copyWith(
@@ -534,6 +568,7 @@ class VaultProvider extends ChangeNotifier {
       modified: DateTime.now(),
     );
     await _cache.saveNote(processed);
+    if (!_isCurrent(workspace)) return;
     _loadFromCache();
     await _syncNoteToServer(processed);
   }
@@ -578,15 +613,22 @@ class VaultProvider extends ChangeNotifier {
   /// drains; returns counts so the UI can show progress.
   Future<({int drained, int remaining, bool serverReachable})>
       replayPendingWrites() async {
+    final workspace = _cache.workspaceId;
     final before = _cache.getPendingWrites().length;
     if (before == 0) {
       return (drained: 0, remaining: 0, serverReachable: true);
     }
     _isServerReachable = await _api.ping();
+    if (!_isCurrent(workspace)) {
+      return (drained: 0, remaining: before, serverReachable: false);
+    }
     if (!_isServerReachable) {
       return (drained: 0, remaining: before, serverReachable: false);
     }
-    await _drainPendingWrites(_cache.workspaceId);
+    await _drainPendingWrites(workspace);
+    if (!_isCurrent(workspace)) {
+      return (drained: 0, remaining: before, serverReachable: true);
+    }
     final after = _cache.getPendingWrites().length;
     _loadFromCache();
     return (

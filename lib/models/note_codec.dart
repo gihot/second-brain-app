@@ -31,17 +31,40 @@ String paraToServer(ParaCategory p) => switch (p) {
       ParaCategory.projects => '01-Projects',
       ParaCategory.areas => '02-Areas',
       ParaCategory.resources => '03-Resources',
+      ParaCategory.friends => 'friends',
       ParaCategory.archive => '04-Archive',
+    };
+
+/// v2 human-friendly folder key sent to NoteStore.
+String folderToServer(ParaCategory p) => switch (p) {
+      ParaCategory.inbox => 'inbox',
+      ParaCategory.projects => 'projects',
+      ParaCategory.areas => 'life',
+      ParaCategory.resources => 'knowledge',
+      ParaCategory.friends => 'friends',
+      ParaCategory.archive => 'archive',
+    };
+
+/// Human-friendly German label for the folder/area axis.
+String folderLabel(ParaCategory p) => switch (p) {
+      ParaCategory.inbox => 'Eingang',
+      ParaCategory.projects => 'Projekte',
+      ParaCategory.areas => 'Alltag',
+      ParaCategory.resources => 'Wissen',
+      ParaCategory.friends => 'Freunde',
+      ParaCategory.archive => 'Archiv',
     };
 
 ParaCategory paraFromServer(String? raw) {
   final s = raw?.trim().toLowerCase() ?? '';
-  // Tolerate both folder-form ("01-projects") and short form ("projects").
+  // Tolerate v2 folder keys AND legacy v1 PARA folder names.
   return switch (s) {
-    '01-projects' || 'projects' => ParaCategory.projects,
-    '02-areas' || 'areas' => ParaCategory.areas,
-    '03-resources' || 'resources' => ParaCategory.resources,
-    '04-archive' || 'archive' => ParaCategory.archive,
+    '01-projects' || 'projects' || 'projekte' => ParaCategory.projects,
+    '02-areas' || 'areas' || 'life' || 'alltag' => ParaCategory.areas,
+    '03-resources' || 'resources' || 'knowledge' || 'wissen' =>
+      ParaCategory.resources,
+    'friends' || 'freunde' => ParaCategory.friends,
+    '04-archive' || 'archive' || 'archiv' => ParaCategory.archive,
     _ => ParaCategory.inbox,
   };
 }
@@ -72,14 +95,34 @@ String thoughtTypeToServer(ThoughtType t) => switch (t) {
       ThoughtType.reminder => 'reminder',
       ThoughtType.question => 'question',
       ThoughtType.idea => 'idea',
+      ThoughtType.person => 'person',
+    };
+
+/// v2 human-friendly note_type key sent to NoteStore.
+String noteTypeToServer(ThoughtType t) => switch (t) {
+      ThoughtType.standard => 'note',
+      ThoughtType.reminder => 'reminder',
+      ThoughtType.question => 'question',
+      ThoughtType.idea => 'idea',
+      ThoughtType.person => 'person',
+    };
+
+/// Human-friendly German label for the note type axis.
+String noteTypeLabel(ThoughtType t) => switch (t) {
+      ThoughtType.standard => 'Notiz',
+      ThoughtType.reminder => 'Termin',
+      ThoughtType.question => 'Frage',
+      ThoughtType.idea => 'Idee',
+      ThoughtType.person => 'Leute & Fakten',
     };
 
 ThoughtType thoughtTypeFromServer(String? raw) {
   final s = raw?.trim().toLowerCase() ?? '';
   return switch (s) {
-    'reminder' => ThoughtType.reminder,
-    'question' => ThoughtType.question,
-    'idea' => ThoughtType.idea,
+    'reminder' || 'termin' => ThoughtType.reminder,
+    'question' || 'frage' => ThoughtType.question,
+    'idea' || 'idee' => ThoughtType.idea,
+    'person' || 'leute' => ThoughtType.person,
     _ => ThoughtType.standard,
   };
 }
@@ -102,7 +145,7 @@ Note? noteFromMap(Map<String, dynamic> m) {
   final created = _parseDate(m['created']) ?? DateTime.now();
   final modified = _parseDate(m['modified']) ?? created;
 
-  final wing = (m['wing'] as String?)?.trim();
+  final wing = ((m['collection'] ?? m['wing']) as String?)?.trim();
   final remindAt = (m['remind_at'] as String?)?.trim();
 
   return Note(
@@ -113,11 +156,11 @@ Note? noteFromMap(Map<String, dynamic> m) {
     created: created,
     modified: modified,
     status: statusFromServer(m['status'] as String?),
-    para: paraFromServer(m['para'] as String?),
+    para: paraFromServer((m['folder'] ?? m['para']) as String?),
     filePath: m['file_path'] as String?,
     hall: hallFromServer(m['hall'] as String?),
     wing: (wing == null || wing.isEmpty) ? null : wing,
-    thoughtType: thoughtTypeFromServer(m['thought_type'] as String?),
+    thoughtType: thoughtTypeFromServer((m['note_type'] ?? m['thought_type']) as String?),
     remindAt: (remindAt == null || remindAt.isEmpty) ? null : remindAt,
   );
 }
@@ -126,14 +169,18 @@ Note? noteFromMap(Map<String, dynamic> m) {
 /// (and the local pending-write queue) expects.
 Map<String, dynamic> noteToServerMap(Note n) => {
       'op': 'update',
+      'note_id': n.id,
       'file_path': n.filePath,
       'title': n.title,
       'content': _stripFrontmatter(n.content),
       'tags': n.tags,
       'status': statusToServer(n.status),
+      'folder': folderToServer(n.para),
       'para': paraToServer(n.para),
       'hall': hallToServer(n.hall),
       if (n.wing != null) 'wing': n.wing,
+      if (n.wing != null) 'collection': n.wing,
+      'note_type': noteTypeToServer(n.thoughtType),
       'thought_type': thoughtTypeToServer(n.thoughtType),
       if (n.remindAt != null) 'remind_at': n.remindAt,
     };

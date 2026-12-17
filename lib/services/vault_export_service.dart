@@ -1,13 +1,13 @@
 import 'dart:convert';
-import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
-import 'package:web/web.dart' as web;
 
 import '../models/note_codec.dart';
 import '../models/note_model.dart';
 import 'cache_service.dart';
+import 'vault_export_download.dart';
 import 'vault_import_service.dart';
 
 /// Bundles all local notes into a ZIP and (on web) triggers a browser
@@ -25,14 +25,22 @@ class VaultExportService {
     final notes = CacheService.instance.getAllNotes();
     final archive = Archive();
 
+    final seenPaths = <String>{};
     for (final n in notes) {
       final md = _toMarkdown(n);
       final bytes = utf8.encode(md);
-      // Mirror the vault folder layout the server uses.
+      // Mirror the vault folder layout the server uses, deduplicating
+      // identical titles inside the same PARA folder.
       final folder = paraToServer(n.para);
-      final filename = _safeFilename(n.title.isEmpty ? n.id : n.title);
+      final baseName = _safeFilename(n.title.isEmpty ? n.id : n.title);
+      var archivePath = '$folder/$baseName.md';
+      if (!seenPaths.add(archivePath)) {
+        final suffix = n.id.length > 8 ? n.id.substring(0, 8) : n.id;
+        archivePath = '$folder/$baseName-$suffix.md';
+        seenPaths.add(archivePath);
+      }
       archive.addFile(
-        ArchiveFile('$folder/$filename.md', bytes.length, bytes),
+        ArchiveFile(archivePath, bytes.length, bytes),
       );
     }
 
@@ -53,9 +61,7 @@ class VaultExportService {
         '${ts.year}${_pad(ts.month)}${_pad(ts.day)}-${_pad(ts.hour)}${_pad(ts.minute)}';
     final fileName = 'brain-vault-$stamp.zip';
 
-    if (kIsWeb) {
-      _triggerWebDownload(Uint8List.fromList(zipBytes), fileName);
-    }
+    await triggerZipDownload(Uint8List.fromList(zipBytes), fileName);
 
     await _stampLastBackup();
     return fileName;
@@ -133,21 +139,4 @@ class VaultExportService {
   }
 
   String _pad(int n) => n.toString().padLeft(2, '0');
-
-  void _triggerWebDownload(Uint8List bytes, String fileName) {
-    final blobParts = [bytes.toJS].toJS;
-    final blob = web.Blob(
-      blobParts,
-      web.BlobPropertyBag(type: 'application/zip'),
-    );
-    final url = web.URL.createObjectURL(blob);
-    final anchor = web.HTMLAnchorElement()
-      ..href = url
-      ..setAttribute('download', fileName);
-    anchor.style.display = 'none';
-    web.document.body?.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    web.URL.revokeObjectURL(url);
-  }
 }

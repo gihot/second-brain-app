@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/auth_session.dart';
 import '../services/api_service.dart';
 import '../services/cache_service.dart';
+import '../services/notification_service.dart';
 
 /// Tristate auth status — UI gates on this.
 enum AuthStatus { loading, loggedOut, loggedIn }
@@ -60,6 +61,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> init() async {
+    _rejectedDuringStartup = false;
     _api.tokenProvider = () => _session?.token;
     _api.onUnauthorized = _onUnauthorized;
     await _api.init();
@@ -127,6 +129,9 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    try {
+      await NotificationService.instance.disablePush();
+    } catch (_) {}
     _session = null;
     _loginError = null;
     _setStatus(AuthStatus.loading);

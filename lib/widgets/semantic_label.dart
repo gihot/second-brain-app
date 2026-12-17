@@ -36,35 +36,19 @@ class SystemKicker extends StatelessWidget {
           Icon(icon, size: 11, color: color),
           const SizedBox(width: 6),
         ],
-        Text(
-          label.toUpperCase(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: BrainTypography.labelSm.copyWith(
-            color: color,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 2.2,
+        Flexible(
+          child: Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: BrainTypography.labelSm.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 2.2,
+            ),
           ),
         ),
       ],
-    );
-  }
-}
-
-class MetaLabel extends StatelessWidget {
-  final String text;
-  final Color? color;
-
-  const MetaLabel(this.text, {super.key, this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: BrainTypography.labelSm.copyWith(
-        color: color ?? BrainColors.onSurfaceVariant.withValues(alpha: 0.50),
-        letterSpacing: 1,
-      ),
     );
   }
 }

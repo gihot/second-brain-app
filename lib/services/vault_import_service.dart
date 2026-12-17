@@ -98,8 +98,9 @@ class VaultImportService {
       final key = line.substring(0, idx).trim();
       var value = line.substring(idx + 1).trim();
       // Strip surrounding quotes for plain scalars.
-      if ((value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'"))) {
+      if (value.length >= 2 &&
+          ((value.startsWith('"') && value.endsWith('"')) ||
+              (value.startsWith("'") && value.endsWith("'")))) {
         value = value.substring(1, value.length - 1);
       }
       out[key] = value;

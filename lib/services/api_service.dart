@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../models/auth_session.dart';
+import '../models/note_codec.dart';
 import '../models/note_model.dart';
 
 /// HTTP client for the Second Brain Cloud Bridge.
@@ -388,9 +389,12 @@ class ApiService {
       title: body['title'] as String,
       tags: List<String>.from(body['tags'] as List),
       filePath: body['file_path'] as String,
-      para: body['para'] as String,
+      para: (body['folder'] ?? body['para']) as String,
       hall: hall,
-      suggestedWing: body['suggested_wing'] as String?,
+      suggestedWing: (body['collection'] ?? body['suggested_wing']) as String?,
+      thoughtType: thoughtTypeFromServer(
+        (body['note_type'] ?? body['thought_type']) as String?,
+      ),
       remindAt: body['remind_at'] as String?,
       similarNotes: similarNotes,
     );
@@ -400,11 +404,13 @@ class ApiService {
 
   Future<List<Map<String, dynamic>>?> search(
     String query, {
+    String? folder,
     String? wing,
     String? hall,
   }) async {
     var url = '/search?q=${Uri.encodeComponent(query)}';
-    if (wing != null) url += '&wing=${Uri.encodeComponent(wing)}';
+    if (folder != null) url += '&folder=${Uri.encodeComponent(folder)}';
+    if (wing != null) url += '&collection=${Uri.encodeComponent(wing)}';
     if (hall != null) url += '&hall=${Uri.encodeComponent(hall)}';
     final body = await _get(url);
     if (body == null) return null;
@@ -432,7 +438,7 @@ class ApiService {
 
   // ── Vault Notes (full sync) ────────────────────────────────────────────────
 
-  Future<List<Map<String, dynamic>>?> getVaultNotes({int limit = 200}) async {
+  Future<List<Map<String, dynamic>>?> getVaultNotes({int limit = 2000}) async {
     final body = await _get('/vault/notes?limit=$limit');
     if (body == null) return null;
     return List<Map<String, dynamic>>.from(body['notes'] as List);
@@ -447,9 +453,12 @@ class ApiService {
     String? content,
     List<String>? tags,
     String? status,
+    String? folder,
     String? para,
     String? hall,
+    String? collection,
     String? wing,
+    String? noteType,
     String? thoughtType,
     String? remindAt,
   }) async {
@@ -459,9 +468,12 @@ class ApiService {
       if (content != null) 'content': content,
       if (tags != null) 'tags': tags,
       if (status != null) 'status': status,
+      if (folder != null) 'folder': folder,
       if (para != null) 'para': para,
       if (hall != null) 'hall': hall,
+      if (collection != null) 'collection': collection,
       if (wing != null) 'wing': wing,
+      if (noteType != null) 'note_type': noteType,
       if (thoughtType != null) 'thought_type': thoughtType,
       if (remindAt != null) 'remind_at': remindAt,
     });
@@ -560,6 +572,22 @@ class ApiService {
     });
   }
 
+  // ── Hybrid-BYOM AI Settings ───────────────────────────────────────────────
+
+  Future<Map<String, dynamic>?> getAISettings() async {
+    return _get('/settings/ai');
+  }
+
+  Future<Map<String, dynamic>?> updateAISettings(
+    Map<String, String?> updates,
+  ) async {
+    return _put('/settings/ai', updates);
+  }
+
+  Future<Map<String, dynamic>?> testAISettings() async {
+    return _post('/settings/ai/test', const {});
+  }
+
   // ── Discovery ─────────────────────────────────────────────────────────────
 
   /// Fetch daily discovery insight (connection between recent notes).
@@ -654,7 +682,8 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>?> _put(String path, Map<String, dynamic> body) async {
-    if (!hasToken) return null;
+    final token = _token;
+    if (token == null || token.isEmpty) return null;
     try {
       final response = await http
           .put(
@@ -666,7 +695,7 @@ class ApiService {
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
-      _handle401(response.statusCode);
+      if (_token == token) _handle401(response.statusCode);
       debugPrint('ApiService PUT $path → ${response.statusCode}');
       return null;
     } catch (e) {
@@ -676,7 +705,8 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>?> _delete(String path, Map<String, dynamic> body) async {
-    if (!hasToken) return null;
+    final token = _token;
+    if (token == null || token.isEmpty) return null;
     try {
       final request = http.Request('DELETE', Uri.parse('$baseUrl$path'))
         ..headers.addAll(_headers)
@@ -686,7 +716,7 @@ class ApiService {
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
-      _handle401(response.statusCode);
+      if (_token == token) _handle401(response.statusCode);
       debugPrint('ApiService DELETE $path → ${response.statusCode}');
       return null;
     } catch (e) {
@@ -696,7 +726,8 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>?> _post(String path, Map<String, dynamic> body) async {
-    if (!hasToken) return null;
+    final token = _token;
+    if (token == null || token.isEmpty) return null;
     try {
       final response = await http
           .post(
@@ -708,7 +739,7 @@ class ApiService {
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
-      _handle401(response.statusCode);
+      if (_token == token) _handle401(response.statusCode);
       debugPrint('ApiService POST $path → ${response.statusCode}');
       return null;
     } catch (e) {
@@ -726,6 +757,7 @@ class CaptureResult {
   final String para;
   final MemoryHall hall;
   final String? suggestedWing;
+  final ThoughtType thoughtType;
   /// Plan 2.1: Nachbarn der gerade gespeicherten Notiz (≥ 0.75 cosine,
   /// max 3). Leer wenn Embedding-Index aus oder nichts über Schwelle.
   final List<CaptureSimilar> similarNotes;
@@ -739,6 +771,7 @@ class CaptureResult {
     required this.para,
     this.hall = MemoryHall.unclassified,
     this.suggestedWing,
+    this.thoughtType = ThoughtType.standard,
     this.similarNotes = const [],
     this.remindAt,
   });

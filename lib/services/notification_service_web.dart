@@ -3,6 +3,7 @@ import 'dart:js_interop';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/note_model.dart';
 import 'api_service.dart';
 import 'cache_service.dart';
 
@@ -66,6 +67,8 @@ class NotificationService {
       return false;
     }
   }
+
+  Future<void> syncReminders(List<Note> notes) async {}
 
   // ── Web Push: Subscribe / Unsubscribe / Test ────────────────────────────────
 

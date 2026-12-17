@@ -16,6 +16,7 @@ import 'login_screen.dart';
 import 'settings/dialogs/change_password_dialog.dart';
 import 'settings/dialogs/clear_cache_dialog.dart';
 import 'settings/dialogs/delete_account_dialog.dart';
+import 'settings/sheets/ai_settings_sheet.dart';
 import 'settings/sheets/invites_sheet.dart';
 import 'settings/sheets/soft_deleted_sheet.dart';
 import 'settings/sheets/offline_queue_sheet.dart';
@@ -63,13 +64,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _saveIdentity() async {
     setState(() => _identitySaving = true);
-    await ApiService.instance.updateIdentity(_identityCtrl.text);
+    final ok = await ApiService.instance.updateIdentity(_identityCtrl.text);
     if (mounted) {
       setState(() => _identitySaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Identität gespeichert'),
-          duration: Duration(seconds: 1),
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Identität gespeichert'
+                : 'Speichern fehlgeschlagen — Server nicht erreichbar.',
+          ),
+          duration: const Duration(seconds: 2),
         ),
       );
     }
@@ -215,6 +220,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               const SizedBox(height: BrainSpacing.lg),
 
+              // ── KI & Modelle (Hybrid-BYOM) ──────────────────────────
+              if (auth.isLoggedIn) ...[
+                SettingsSection(
+                  title: 'KI & MODELLE',
+                  items: [
+                    SettingsTile(
+                      icon: Icons.auto_awesome_outlined,
+                      label: 'KI-Modelle (BYOM & Nemotron)',
+                      value: 'Konfigurieren',
+                      onTap: () => showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: BrainColors.surface,
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(20),
+                          ),
+                        ),
+                        builder: (_) => const AISettingsSheet(),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: BrainSpacing.lg),
+              ],
+
               // ── Darstellung ─────────────────────────────────────────
               SettingsSection(
                 title: 'DARSTELLUNG',
@@ -234,7 +265,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   SettingsTile(
                     icon: Icons.inbox_outlined,
-                    label: 'Inbox',
+                    label: 'Eingang',
                     value: '${vault.status.inboxCount}',
                   ),
                   SettingsTile(
@@ -272,8 +303,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               const SizedBox(height: BrainSpacing.lg),
 
-              // ── Identity ────────────────────────────────────────────
-              Text('IDENTITY', style: BrainTypography.labelSm),
+              // ── Über dich ───────────────────────────────────────────
+              Text('ÜBER DICH', style: BrainTypography.labelSm),
               const SizedBox(height: BrainSpacing.sm),
               Container(
                 decoration: BoxDecoration(
@@ -343,7 +374,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   SettingsTile(
                     icon: Icons.info_outlined,
                     label: 'Version',
-                    value: 'v0.1.0',
+                    value: 'v2.0.0',
                   ),
                   SettingsTile(
                     icon: Icons.delete_outline_rounded,

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -46,11 +47,15 @@ enum CaptureUiState {
 class CaptureSurface extends StatefulWidget {
   final int captureCount;
   final int inboxCount;
+  final String? initialText;
+  final ValueListenable<int>? voiceTrigger;
 
   const CaptureSurface({
     super.key,
     required this.captureCount,
     required this.inboxCount,
+    this.initialText,
+    this.voiceTrigger,
   });
 
   @override
@@ -62,6 +67,7 @@ class _CaptureSurfaceState extends State<CaptureSurface>
   final _controller = TextEditingController();
   final _tagsController = TextEditingController();
   final _focusNode = FocusNode();
+  final _tagsFocusNode = FocusNode();
   final _speech = SpeechService();
 
   bool _isReminder = false;
@@ -82,7 +88,7 @@ class _CaptureSurfaceState extends State<CaptureSurface>
       _state == CaptureUiState.recording ||
       _state == CaptureUiState.holdRecording;
 
-  bool get _focused => _focusNode.hasFocus;
+  bool get _focused => _focusNode.hasFocus || _tagsFocusNode.hasFocus;
 
   void _setState(CaptureUiState next) {
     if (_state == next) return;
@@ -90,18 +96,33 @@ class _CaptureSurfaceState extends State<CaptureSurface>
     _scheduleIdlePulse();
   }
 
+  void _onFocusChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _scheduleIdlePulse();
+  }
+
   @override
   void initState() {
     super.initState();
-    _focusNode.addListener(() {
-      setState(() {});
-      _scheduleIdlePulse();
-    });
+    if (widget.initialText != null && widget.initialText!.isNotEmpty) {
+      _controller.text = widget.initialText!;
+    }
+    widget.voiceTrigger?.addListener(_onVoiceTrigger);
+    _focusNode.addListener(_onFocusChanged);
+    _tagsFocusNode.addListener(_onFocusChanged);
     _idleController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
     );
     _scheduleIdlePulse();
+  }
+
+  void _onVoiceTrigger() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _speech.isListening) return;
+      _toggleVoice();
+    });
   }
 
   /// Cancels any ongoing pulse + restarts the inactivity timer. If the
@@ -123,12 +144,14 @@ class _CaptureSurfaceState extends State<CaptureSurface>
 
   @override
   void dispose() {
+    widget.voiceTrigger?.removeListener(_onVoiceTrigger);
     _savedTimer?.cancel();
     _idleTimer?.cancel();
     _idleController.dispose();
     _controller.dispose();
     _tagsController.dispose();
     _focusNode.dispose();
+    _tagsFocusNode.dispose();
     _speech.dispose();
     super.dispose();
   }
@@ -154,7 +177,7 @@ class _CaptureSurfaceState extends State<CaptureSurface>
     if (!SpeechService.isSupported) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Spracheingabe benötigt Chrome oder Edge.'),
+          content: Text('Spracheingabe wird auf diesem Gerät nicht unterstützt.'),
           duration: Duration(seconds: 3),
         ),
       );
@@ -162,8 +185,6 @@ class _CaptureSurfaceState extends State<CaptureSurface>
     }
     if (_speech.isListening) {
       _speech.stopListening();
-      // Speech.onEnd will flip back to idle; do it eagerly too in case
-      // onEnd is slow to fire.
       _setState(CaptureUiState.idle);
       return;
     }
@@ -171,6 +192,7 @@ class _CaptureSurfaceState extends State<CaptureSurface>
     _setState(CaptureUiState.recording);
     _speech.startListening(
       onResult: (transcript) {
+        if (!mounted) return;
         setState(() {
           final cur = _controller.text;
           _controller.text = cur.isEmpty ? transcript : '$cur $transcript';
@@ -180,6 +202,7 @@ class _CaptureSurfaceState extends State<CaptureSurface>
         });
       },
       onEnd: () {
+        if (!mounted) return;
         if (_state == CaptureUiState.recording) {
           _setState(CaptureUiState.idle);
         }
@@ -194,7 +217,7 @@ class _CaptureSurfaceState extends State<CaptureSurface>
     if (!SpeechService.isSupported) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Spracheingabe benötigt Chrome oder Edge.'),
+          content: Text('Spracheingabe wird auf diesem Gerät nicht unterstützt.'),
           duration: Duration(seconds: 3),
         ),
       );
@@ -586,6 +609,7 @@ class _CaptureSurfaceState extends State<CaptureSurface>
           const SizedBox(height: BrainSpacing.sm),
           TextField(
             controller: _tagsController,
+            focusNode: _tagsFocusNode,
             style: BrainTypography.bodySm,
             decoration: InputDecoration(
               hintText: 'Tags (optional)',

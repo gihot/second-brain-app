@@ -11,7 +11,6 @@ import '../widgets/brain_button.dart';
 import '../widgets/connection_card.dart';
 import '../widgets/glass_card_surface.dart';
 import '../widgets/hall_badge.dart';
-import 'note_detail/widgets/hall_selector.dart';
 import 'note_detail/widgets/para_badge.dart';
 import 'note_detail/widgets/remind_at_picker.dart';
 import 'note_detail/widgets/reminder_node.dart';
@@ -291,7 +290,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
     return PopScope(
       canPop: !(_editing && _dirty),
-      onPopInvoked: (didPop) async {
+      onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         final discard = await showDialog<bool>(
           context: context,
@@ -322,7 +321,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
           elevation: 0,
           leading: IconButton(
             icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.maybePop(context),
           ),
           actions: [
             if (_editing && _dirty)
@@ -333,42 +332,41 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                 ),
                 tooltip: 'Speichern',
                 onPressed: _save,
-              )
-            else
-              IconButton(
-                icon: Icon(
-                  _editing ? Icons.close_rounded : Icons.edit_outlined,
-                ),
-                tooltip: _editing ? 'Abbrechen' : 'Bearbeiten',
-                onPressed: () {
-                  setState(() {
-                    if (_editing && _dirty) {
-                      // Discard: reload from source.
-                      final n = _readNote();
-                      if (n != null) {
-                        _titleCtrl.text = n.title;
-                        _contentCtrl.text = _stripFrontmatter(n.content);
-                        _tagsCtrl.text = n.tags.join(', ');
-                        _para = n.para;
-                        _hall = n.hall;
-                        _thoughtType = n.thoughtType;
-                        _remindAt = n.remindAt;
-                        _wingCtrl.text =
-                            n.wing
-                                ?.split('-')
-                                .map((w) {
-                                  if (w.isEmpty) return w;
-                                  return w[0].toUpperCase() + w.substring(1);
-                                })
-                                .join(' ') ??
-                            '';
-                      }
-                      _dirty = false;
-                    }
-                    _editing = !_editing;
-                  });
-                },
               ),
+            IconButton(
+              icon: Icon(
+                _editing ? Icons.close_rounded : Icons.edit_outlined,
+              ),
+              tooltip: _editing ? 'Abbrechen' : 'Bearbeiten',
+              onPressed: () {
+                setState(() {
+                  if (_editing && _dirty) {
+                    // Discard: reload from source.
+                    final n = _readNote();
+                    if (n != null) {
+                      _titleCtrl.text = n.title;
+                      _contentCtrl.text = _stripFrontmatter(n.content);
+                      _tagsCtrl.text = n.tags.join(', ');
+                      _para = n.para;
+                      _hall = n.hall;
+                      _thoughtType = n.thoughtType;
+                      _remindAt = n.remindAt;
+                      _wingCtrl.text =
+                          n.wing
+                              ?.split('-')
+                              .map((w) {
+                                if (w.isEmpty) return w;
+                                return w[0].toUpperCase() + w.substring(1);
+                              })
+                              .join(' ') ??
+                          '';
+                    }
+                    _dirty = false;
+                  }
+                  _editing = !_editing;
+                });
+              },
+            ),
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert_rounded),
               color: BrainColors.surfaceHigh,
@@ -444,14 +442,14 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
                     const SizedBox(height: BrainSpacing.sm),
 
-                    // Unified meta wrap: ThoughtType · Hall · PARA · (Wing chip view-only)
+                    // Unified meta wrap: Typ · Bereich · (Sammlung view-only)
                     Wrap(
                       spacing: BrainSpacing.sm,
                       runSpacing: BrainSpacing.sm,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ThoughtTypeSelector(
-                          thoughtType: _thoughtType,
+                          thoughtType: _editing ? _thoughtType : note.thoughtType,
                           editable: _editing,
                           onChanged: (t) => setState(() {
                             _thoughtType = t;
@@ -459,16 +457,8 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                             _dirty = true;
                           }),
                         ),
-                        HallSelector(
-                          hall: _hall,
-                          editable: _editing,
-                          onChanged: (h) => setState(() {
-                            _hall = h;
-                            _dirty = true;
-                          }),
-                        ),
                         ParaBadge(
-                          para: _para,
+                          para: _editing ? _para : note.para,
                           editable: _editing,
                           onChanged: (p) => setState(() {
                             _para = p;

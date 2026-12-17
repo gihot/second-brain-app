@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../../../models/note_codec.dart';
 import '../../../models/note_model.dart';
 import '../../../theme/brain_colors.dart';
 import '../../../theme/brain_spacing.dart';
 import '../../../theme/brain_typography.dart';
 
-/// PARA-Kategorie als Pillen-Badge. View-Modus: nur Label.
-/// Edit-Modus: Popup-Menu mit allen Kategorien.
+/// Bereichs-Badge (Eingang / Projekte / Alltag / Wissen / Freunde / Archiv).
 class ParaBadge extends StatelessWidget {
   final ParaCategory para;
   final bool editable;
@@ -19,17 +19,18 @@ class ParaBadge extends StatelessWidget {
     required this.onChanged,
   });
 
-  static const _labels = {
-    ParaCategory.inbox: 'Inbox',
-    ParaCategory.projects: 'Projects',
-    ParaCategory.areas: 'Areas',
-    ParaCategory.resources: 'Resources',
-    ParaCategory.archive: 'Archive',
-  };
+  static const _order = [
+    ParaCategory.inbox,
+    ParaCategory.projects,
+    ParaCategory.areas,
+    ParaCategory.resources,
+    ParaCategory.friends,
+    ParaCategory.archive,
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final label = _labels[para] ?? 'Inbox';
+    final label = folderLabel(para);
 
     final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -55,8 +56,8 @@ class ParaBadge extends StatelessWidget {
     return PopupMenuButton<ParaCategory>(
       color: BrainColors.surfaceHigh,
       onSelected: onChanged,
-      itemBuilder: (_) => _labels.entries
-          .map((e) => PopupMenuItem(value: e.key, child: Text(e.value)))
+      itemBuilder: (_) => _order
+          .map((p) => PopupMenuItem(value: p, child: Text(folderLabel(p))))
           .toList(),
       child: badge,
     );

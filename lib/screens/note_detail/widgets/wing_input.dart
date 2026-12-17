@@ -32,7 +32,12 @@ class _WingInputState extends State<WingInput> {
     super.initState();
     _focus = FocusNode();
     _focus.addListener(() {
-      if (!_focus.hasFocus) _removeOverlay();
+      if (!_focus.hasFocus) {
+        // Brief delay so tapping an overlay suggestion fires onTap before teardown.
+        Future.delayed(const Duration(milliseconds: 150), () {
+          if (mounted && !_focus.hasFocus) _removeOverlay();
+        });
+      }
     });
   }
 

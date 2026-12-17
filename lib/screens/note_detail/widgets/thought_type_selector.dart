@@ -19,10 +19,11 @@ class ThoughtTypeSelector extends StatelessWidget {
   });
 
   static const _labels = {
-    ThoughtType.standard: 'Gedanke',
-    ThoughtType.reminder: 'Erinnerung',
+    ThoughtType.standard: 'Notiz',
+    ThoughtType.reminder: 'Termin',
     ThoughtType.question: 'Frage',
     ThoughtType.idea: 'Idee',
+    ThoughtType.person: 'Leute & Fakten',
   };
 
   static const _icons = {
@@ -30,6 +31,7 @@ class ThoughtTypeSelector extends StatelessWidget {
     ThoughtType.reminder: Icons.alarm_outlined,
     ThoughtType.question: Icons.help_outline_rounded,
     ThoughtType.idea: Icons.lightbulb_outline_rounded,
+    ThoughtType.person: Icons.people_outline_rounded,
   };
 
   static const _colors = {
@@ -37,11 +39,12 @@ class ThoughtTypeSelector extends StatelessWidget {
     ThoughtType.reminder: BrainColors.tertiary,
     ThoughtType.question: BrainColors.secondary,
     ThoughtType.idea: BrainColors.primary,
+    ThoughtType.person: BrainColors.secondary,
   };
 
   @override
   Widget build(BuildContext context) {
-    final label = _labels[thoughtType] ?? 'Gedanke';
+    final label = _labels[thoughtType] ?? 'Notiz';
     final icon = _icons[thoughtType] ?? Icons.edit_note_outlined;
     final color = _colors[thoughtType] ?? BrainColors.outline;
 

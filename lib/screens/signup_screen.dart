@@ -62,8 +62,12 @@ class _SignupScreenState extends State<SignupScreen> {
     // J5: ein einziger Provider-Call statt refreshUser+init-Tanz.
     // completeSignup baut die Session, öffnet den Cache und flippt auf
     // loggedIn — AuthGate zeigt dann automatisch die AppShell.
-    await auth.completeSignup(result.user!, result.token!);
+    final ok = await auth.completeSignup(result.user!, result.token!);
     if (!mounted) return;
+    if (!ok) {
+      setState(() => _error = auth.loginError ?? 'Registrierung fehlgeschlagen.');
+      return;
+    }
     Navigator.pop(context);
   }
 
@@ -84,10 +88,10 @@ class _SignupScreenState extends State<SignupScreen> {
       ),
       body: SafeArea(
         child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: Padding(
-              padding: const EdgeInsets.all(BrainSpacing.xl),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(BrainSpacing.xl),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,

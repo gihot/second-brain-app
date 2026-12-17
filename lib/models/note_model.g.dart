@@ -140,6 +140,8 @@ class ParaCategoryAdapter extends TypeAdapter<ParaCategory> {
         return ParaCategory.resources;
       case 4:
         return ParaCategory.archive;
+      case 5:
+        return ParaCategory.friends;
       default:
         return ParaCategory.inbox;
     }
@@ -162,6 +164,9 @@ class ParaCategoryAdapter extends TypeAdapter<ParaCategory> {
         break;
       case ParaCategory.archive:
         writer.writeByte(4);
+        break;
+      case ParaCategory.friends:
+        writer.writeByte(5);
         break;
     }
   }
@@ -192,6 +197,8 @@ class ThoughtTypeAdapter extends TypeAdapter<ThoughtType> {
         return ThoughtType.question;
       case 3:
         return ThoughtType.idea;
+      case 4:
+        return ThoughtType.person;
       default:
         return ThoughtType.standard;
     }
@@ -211,6 +218,9 @@ class ThoughtTypeAdapter extends TypeAdapter<ThoughtType> {
         break;
       case ThoughtType.idea:
         writer.writeByte(3);
+        break;
+      case ThoughtType.person:
+        writer.writeByte(4);
         break;
     }
   }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/note_codec.dart';
 import '../models/note_model.dart';
 import '../providers/search_provider.dart';
 import '../providers/vault_provider.dart';
@@ -51,11 +52,14 @@ class _SearchScreenState extends State<SearchScreen> {
     // and wrap with a proper Scaffold + back button.
     final isPushedRoute = Navigator.of(context).canPop();
 
-    final body = Padding(
-      padding: EdgeInsets.only(
-        top: isPushedRoute ? BrainSpacing.sm : BrainSpacing.xxl,
-      ),
-      child: Column(
+    final body = SafeArea(
+      top: !isPushedRoute,
+      bottom: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          top: isPushedRoute ? BrainSpacing.sm : BrainSpacing.md,
+        ),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!isPushedRoute) ...[
@@ -81,85 +85,93 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
 
           // Filter row: Hall + Wing
-          if (wings.isNotEmpty || true) ...[
-            SizedBox(
-              height: 36,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: BrainSpacing.paddingScreen,
-                children: [
-                  // Hall filter
-                  PopupMenuButton<MemoryHall?>(
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: BrainSpacing.paddingScreen,
+              children: [
+                // Bereich filter
+                PopupMenuButton<ParaCategory?>(
+                  color: BrainColors.surfaceHigh,
+                  onSelected: context.read<SearchProvider>().setFolderFilter,
+                  itemBuilder: (ctx) => [
+                    PopupMenuItem(
+                      value: null,
+                      onTap: () =>
+                          ctx.read<SearchProvider>().setFolderFilter(null),
+                      child: const Text('Alle Bereiche'),
+                    ),
+                    ...[
+                      ParaCategory.inbox,
+                      ParaCategory.projects,
+                      ParaCategory.areas,
+                      ParaCategory.resources,
+                      ParaCategory.friends,
+                      ParaCategory.archive,
+                    ].map(
+                      (f) => PopupMenuItem(
+                        value: f,
+                        child: Text(folderLabel(f)),
+                      ),
+                    ),
+                  ],
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: search.folderFilter != null
+                          ? BrainColors.secondary.withValues(alpha: 0.15)
+                          : BrainColors.surfaceHigh,
+                      borderRadius: BrainSpacing.radiusFull,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          search.folderFilter != null
+                              ? folderLabel(search.folderFilter!)
+                              : 'Bereich',
+                          style: BrainTypography.labelSm.copyWith(
+                            color: search.folderFilter != null
+                                ? BrainColors.secondary
+                                : BrainColors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 16,
+                          color: search.folderFilter != null
+                              ? BrainColors.secondary
+                              : BrainColors.outline,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: BrainSpacing.sm),
+                // Wing filter
+                if (wings.isNotEmpty)
+                  PopupMenuButton<String?>(
                     color: BrainColors.surfaceHigh,
-                    onSelected: context.read<SearchProvider>().setHallFilter,
+                    onSelected: context.read<SearchProvider>().setWingFilter,
                     itemBuilder: (ctx) => [
                       PopupMenuItem(
                         value: null,
                         onTap: () =>
-                            ctx.read<SearchProvider>().setHallFilter(null),
-                        child: const Text('Alle Kategorien'),
+                            ctx.read<SearchProvider>().setWingFilter(null),
+                        child: const Text('Alle Sammlungen'),
                       ),
-                      ...MemoryHall.values.map(
-                        (h) =>
-                            PopupMenuItem(value: h, child: Text(hallLabel(h))),
+                      ...wings.map(
+                        (w) => PopupMenuItem(
+                          value: w['wing'] as String,
+                          child: Text(w['display'] as String),
+                        ),
                       ),
                     ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: search.hallFilter != null
-                            ? hallColor(
-                                search.hallFilter!,
-                              ).withValues(alpha: 0.15)
-                            : BrainColors.surfaceHigh,
-                        borderRadius: BrainSpacing.radiusFull,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            search.hallFilter != null
-                                ? hallLabel(search.hallFilter!)
-                                : 'Kategorie',
-                            style: BrainTypography.labelSm.copyWith(
-                              color: search.hallFilter != null
-                                  ? hallColor(search.hallFilter!)
-                                  : BrainColors.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.arrow_drop_down_rounded,
-                            size: 16,
-                            color: search.hallFilter != null
-                                ? hallColor(search.hallFilter!)
-                                : BrainColors.outline,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: BrainSpacing.sm),
-                  // Wing filter
-                  if (wings.isNotEmpty)
-                    PopupMenuButton<String?>(
-                      color: BrainColors.surfaceHigh,
-                      onSelected: context.read<SearchProvider>().setWingFilter,
-                      itemBuilder: (_) => [
-                        const PopupMenuItem(
-                          value: null,
-                          child: Text('Alle Sammlungen'),
-                        ),
-                        ...wings.map(
-                          (w) => PopupMenuItem(
-                            value: w['wing'] as String,
-                            child: Text(w['display'] as String),
-                          ),
-                        ),
-                      ],
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -207,7 +219,6 @@ class _SearchScreenState extends State<SearchScreen> {
                 ],
               ),
             ),
-          ],
 
           const SizedBox(height: BrainSpacing.sm),
 
@@ -230,6 +241,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
           ),
         ],
+      ),
       ),
     );
 
@@ -362,7 +374,12 @@ class _ResultsList extends StatelessWidget {
         .toList(growable: false);
 
     return ListView.separated(
-      padding: BrainSpacing.paddingScreen,
+      padding: EdgeInsets.fromLTRB(
+        BrainSpacing.screenPadding,
+        0,
+        BrainSpacing.screenPadding,
+        BrainSpacing.bottomNavHeight + BrainSpacing.lg,
+      ),
       itemCount: results.length,
       separatorBuilder: (_, _x) => const SizedBox(height: BrainSpacing.cardGap),
       itemBuilder: (_, i) {
@@ -411,27 +428,36 @@ class _ResultsList extends StatelessWidget {
               const SizedBox(height: BrainSpacing.sm),
               Row(
                 children: [
-                  ...note.tags
-                      .take(3)
-                      .map(
-                        (t) => Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: BrainColors.primary.withValues(
-                                alpha: 0.10,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ...note.tags
+                              .take(3)
+                              .map(
+                                (t) => Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: BrainColors.primary.withValues(
+                                        alpha: 0.10,
+                                      ),
+                                      borderRadius: BrainSpacing.radiusFull,
+                                    ),
+                                    child: Text('#$t', style: BrainTypography.tag),
+                                  ),
+                                ),
                               ),
-                              borderRadius: BrainSpacing.radiusFull,
-                            ),
-                            child: Text('#$t', style: BrainTypography.tag),
-                          ),
-                        ),
+                        ],
                       ),
-                  const Spacer(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   if (score != null) ...[
                     _RelevanceDots(score: score),
                     const SizedBox(width: 8),

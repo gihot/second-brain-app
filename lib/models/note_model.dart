@@ -122,7 +122,10 @@ class Note extends HiveObject {
     final cleaned = content
         .replaceAll(RegExp(r'^---.*?---\s*', dotAll: true), '') // strip frontmatter
         .replaceAll(RegExp(r'#{1,6}\s'), '') // strip headings
-        .replaceAll(RegExp(r'\*{1,2}(.*?)\*{1,2}'), r'$1') // strip bold/italic
+        .replaceAllMapped(
+          RegExp(r'\*{1,2}(.*?)\*{1,2}'),
+          (m) => m.group(1) ?? '',
+        ) // strip bold/italic
         .trim();
     return cleaned.length > 120 ? '${cleaned.substring(0, 120)}...' : cleaned;
   }
@@ -150,6 +153,8 @@ enum ParaCategory {
   resources,
   @HiveField(4)
   archive,
+  @HiveField(5)
+  friends,
 }
 
 @HiveType(typeId: 7)
@@ -162,6 +167,8 @@ enum ThoughtType {
   question,
   @HiveField(3)
   idea,
+  @HiveField(4)
+  person,
 }
 
 @HiveType(typeId: 6)

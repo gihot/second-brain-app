@@ -159,10 +159,12 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
               Icon(Icons.check_circle_rounded,
                   size: 18, color: BrainColors.secondary),
               const SizedBox(width: 6),
-              Text(
-                'Backup frisch (<1h alt). Du kannst weiter.',
-                style: BrainTypography.labelSm.copyWith(
-                  color: BrainColors.secondary,
+              Expanded(
+                child: Text(
+                  'Backup frisch (<1h alt). Du kannst weiter.',
+                  style: BrainTypography.labelSm.copyWith(
+                    color: BrainColors.secondary,
+                  ),
                 ),
               ),
             ],

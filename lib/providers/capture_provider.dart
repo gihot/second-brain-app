@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
+import '../models/note_codec.dart';
 import '../models/note_model.dart';
 import '../models/offline_capture_model.dart';
 import '../services/cache_service.dart';
@@ -120,7 +121,12 @@ class CaptureProvider extends ChangeNotifier {
     try {
       for (final capture in _cache.getPendingCaptures()) {
         final note = _cache.getNoteById(capture.id);
-        if (note == null) continue;
+        if (note == null) {
+          // Orphaned offline capture (user deleted the local note while offline):
+          // mark synced so it doesn't permanently block cache maintenance.
+          await _cache.markCaptureSynced(capture.id);
+          continue;
+        }
         final result = await _api.capture(
           note.content, noteId: note.id, remindAt: note.remindAt,
         );
@@ -138,13 +144,25 @@ class CaptureProvider extends ChangeNotifier {
 
   Future<void> _saveCaptureResult(Note note, CaptureResult result) {
     final remindAt = note.remindAt ?? result.remindAt;
-    return _vault.updateNote(note.copyWith(
+    final para = paraFromServer(result.para);
+    final status = switch (para) {
+      ParaCategory.inbox => NoteStatus.inbox,
+      ParaCategory.archive => NoteStatus.archived,
+      _ => NoteStatus.processed,
+    };
+    final thoughtType =
+        remindAt != null ? ThoughtType.reminder : result.thoughtType;
+    // Persist Scribe's server-saved classification locally WITHOUT bouncing a
+    // redundant PUT /vault/notes back to the server.
+    return _vault.saveNoteLocally(note.copyWith(
       title: result.title,
       tags: result.tags,
       filePath: result.filePath,
+      para: para,
+      status: status,
       hall: result.hall,
       wing: result.suggestedWing?.isNotEmpty == true ? result.suggestedWing : null,
-      thoughtType: remindAt == null ? note.thoughtType : ThoughtType.reminder,
+      thoughtType: thoughtType,
       remindAt: remindAt,
     ));
   }

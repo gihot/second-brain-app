@@ -169,9 +169,12 @@ class FakeApiService implements ApiService {
     String? content,
     List<String>? tags,
     String? status,
+    String? folder,
     String? para,
     String? hall,
+    String? collection,
     String? wing,
+    String? noteType,
     String? thoughtType,
     String? remindAt,
   }) async {

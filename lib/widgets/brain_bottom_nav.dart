@@ -29,10 +29,10 @@ class BrainBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: BrainSpacing.bottomNavHeight,
-      child: SafeArea(
-        top: false,
+    return SafeArea(
+      top: false,
+      child: SizedBox(
+        height: BrainSpacing.bottomNavHeight,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: Align(

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../models/note_codec.dart';
 import '../models/note_model.dart';
 import '../services/cache_service.dart';
 import '../services/api_service.dart';
@@ -11,12 +12,10 @@ class SearchProvider extends ChangeNotifier {
   String _query = '';
   List<Note> _results = [];
   List<String> _recentSearches = [];
-  bool _isSearching = false;
   String? _wingFilter;
-  MemoryHall? _hallFilter;
-  // Plan 2.3: serverseitig normalisierter Hybrid-Score je Notiz-ID
-  // ([0,1], 1 = top-Treffer). Leer für rein lokale Ergebnisse — UI
-  // verzichtet dann auf den Relevance-Indicator.
+  ParaCategory? _folderFilter;
+  int _requestSeq = 0;
+  bool _disposed = false;
   Map<String, double> _scores = const {};
 
   String get query => _query;
@@ -24,21 +23,32 @@ class SearchProvider extends ChangeNotifier {
   List<String> get recentSearches => _recentSearches;
   bool get hasQuery => _query.trim().isNotEmpty;
   bool get hasResults => _results.isNotEmpty;
-  bool get isSearching => _isSearching;
   String? get wingFilter => _wingFilter;
-  MemoryHall? get hallFilter => _hallFilter;
+  ParaCategory? get folderFilter => _folderFilter;
   double? scoreFor(String noteId) => _scores[noteId];
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   void setWingFilter(String? wing) {
     _wingFilter = wing;
-    if (_query.isNotEmpty) search(_query);
-    notifyListeners();
+    if (_query.isNotEmpty) {
+      search(_query);
+    } else {
+      notifyListeners();
+    }
   }
 
-  void setHallFilter(MemoryHall? hall) {
-    _hallFilter = hall;
-    if (_query.isNotEmpty) search(_query);
-    notifyListeners();
+  void setFolderFilter(ParaCategory? folder) {
+    _folderFilter = folder;
+    if (_query.isNotEmpty) {
+      search(_query);
+    } else {
+      notifyListeners();
+    }
   }
 
   void loadRecentSearches() {
@@ -48,6 +58,7 @@ class SearchProvider extends ChangeNotifier {
 
   /// Instant local search on every keystroke.
   void search(String query) {
+    _requestSeq++;
     _query = query;
     // Stale Scores beim neuen Query verwerfen — sie gehören zum
     // vorherigen submitSearch(). Erst wenn der Server für die neue
@@ -62,8 +73,8 @@ class SearchProvider extends ChangeNotifier {
     if (_wingFilter != null) {
       results = results.where((n) => n.wing == _wingFilter).toList();
     }
-    if (_hallFilter != null) {
-      results = results.where((n) => n.hall == _hallFilter).toList();
+    if (_folderFilter != null) {
+      results = results.where((n) => n.para == _folderFilter).toList();
     }
     _results = results;
     notifyListeners();
@@ -71,19 +82,23 @@ class SearchProvider extends ChangeNotifier {
 
   /// On submit: save to history + try server for semantic search.
   Future<void> submitSearch(String query) async {
-    if (query.trim().isEmpty) return;
-    await _cache.addRecentSearch(query.trim());
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || _disposed) return;
+    await _cache.addRecentSearch(trimmed);
+    if (_disposed) return;
     _recentSearches = _cache.recentSearches;
 
     // Start with local results immediately
     search(query);
+    final reqId = _requestSeq;
 
     // Try server search (Seeker agent) — enriches results if online
     final serverResults = await _api.search(
-      query.trim(),
+      trimmed,
+      folder: _folderFilter != null ? folderToServer(_folderFilter!) : null,
       wing: _wingFilter,
-      hall: _hallFilter?.name,
     );
+    if (_disposed || reqId != _requestSeq) return;
     if (serverResults != null && serverResults.isNotEmpty) {
       // Merge: server provides AI-ranked file paths, we pull from local cache.
       // Score-Map parallel mitführen für den Relevance-Indicator (Plan 2.3).
